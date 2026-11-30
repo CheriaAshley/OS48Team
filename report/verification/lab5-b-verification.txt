@@ -1,0 +1,70 @@
+Lab5 member B verification
+Baseline d1708c6. QEMU 4.1.1, SiFive GCC 10.2.0, OpenSBI v0.4.
+Component harness uses S-mode with user PTEs/SUM and fail-fast A/C boundaries.
+Full user-mode lifecycle remains pending. Team build has missing A/C symbols.
+Reproduce: cd code; python3 tools/check_lab5_b.py
+
+
+OpenSBI v0.4 (Jul  2 2019 11:53:53)
+   ____                    _____ ____ _____
+  / __ \                  / ____|  _ \_   _|
+ | |  | |_ __   ___ _ __ | (___ | |_) || |
+ | |  | | '_ \ / _ \ '_ \ \___ \|  _ < | |
+ | |__| | |_) |  __/ | | |____) | |_) || |_
+  \____/| .__/ \___|_| |_|_____/|____/_____|
+        | |
+        |_|
+
+Platform Name          : QEMU Virt Machine
+Platform HART Features : RV64ACDFIMSU
+Platform Max HARTs     : 8
+Current Hart           : 0
+Firmware Base          : 0x80000000
+Firmware Size          : 112 KB
+Runtime SBI Version    : 0.1
+
+PMP0: 0x0000000080000000-0x000000008001ffff (A)
+PMP1: 0x0000000000000000-0xffffffffffffffff (A,R,W,X)
+DTB Init
+HartID: 0
+DTB Address: 0x82200000
+Physical Memory from DTB:
+  Base: 0x0000000080000000
+  Size: 0x0000000008000000 (128 MB)
+  End:  0x0000000087ffffff
+DTB init completed
+(THU.CST) os is loading ...
+
+Special kernel symbols:
+  entry  0xc020004a (virtual)
+  etext  0xc02057ea (virtual)
+  edata  0xc02b10c0 (virtual)
+  end    0xc02b5570 (virtual)
+Kernel executable memory footprint: 726KB
+memory management: best_fit_pmm_manager
+Physical memory base: 0x0000000080000000
+Physical memory size: 128 MB
+Total managed pages: 32768
+Free pages: 31562
+check_alloc_page() succeeded!
+check_pgdir() succeeded!
+check_boot_pgdir() succeeded!
+use SLOB allocator
+kmalloc_init() succeeded!
+check_vma_struct() succeeded!
+check_vmm() succeeded.
+[B eager copy isolation] PASS
+[B COW repeated sharing] PASS
+[B unsafe direct-map write model reproduced] PASS
+[B COW allocation failure preserves mapping] PASS
+[B COW hardware store fault and retry] PASS
+[B kernel copy_to_user COW] PASS
+[B last reference, read-only protection, invalid address] PASS
+failure stage 0: free pages 31548 -> 31548
+failure stage 1: free pages 31548 -> 31548
+failure stage 2: free pages 31548 -> 31548
+failure stage 3: free pages 31548 -> 31548
+[B partial fork allocation failure cleanup] PASS
+[B fork returns, process tree, dup_mmap, CLONE_VM] PASS
+[B mapping and process resource reclamation] PASS
+[B ALL COMPONENT TESTS] PASS

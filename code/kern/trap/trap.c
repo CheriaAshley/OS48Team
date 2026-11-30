@@ -124,6 +124,15 @@ void exception_handler(struct trapframe *tf)
 {
     switch (tf->cause)
     {
+    //lab5 COW 2413467: retry the same store after repairing its mapping.
+    case CAUSE_STORE_PAGE_FAULT:
+        if (current != NULL && cow_resolve(current->mm, tf->tval) == 0) break;
+        if (current != NULL && !trap_in_kernel(tf)) {
+            do_exit(-E_KILLED);
+        } else {
+            panic("Unresolved store page fault");
+        }
+        break;
     case CAUSE_USER_ECALL:
         tf->epc += 4;
         syscall();

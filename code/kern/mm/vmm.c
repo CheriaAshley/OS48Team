@@ -202,7 +202,61 @@ out:
     return ret;
 }
 
-//lab5 function3 YOUR CODE 
+//lab5 function3 2413467
+int dup_mmap(struct mm_struct *to, struct mm_struct *from)
+{
+    assert(to != NULL && from != NULL);
+    list_entry_t *le = &from->mmap_list;
+    while ((le = list_next(le)) != &from->mmap_list) {
+        struct vma_struct *vma = le2vma(le, list_link);
+        struct vma_struct *copy = vma_create(vma->vm_start, vma->vm_end, vma->vm_flags);
+        if (copy == NULL) return -E_NO_MEM;
+        insert_vma_struct(to, copy);
+#ifdef UCORE_FORK_EAGER
+        bool cow = 0;
+#else
+        bool cow = 1;
+#endif
+        int ret = copy_range(to->pgdir, from->pgdir, vma->vm_start, vma->vm_end, cow);
+        if (ret != 0) return ret;
+    }
+    return 0;
+}
+
+// Only a writable VMA and an explicitly tagged user PTE permit COW repair.
+int cow_resolve(struct mm_struct *mm, uintptr_t addr)
+{
+    if (mm == NULL) return -E_INVAL;
+    struct vma_struct *vma = find_vma(mm, addr);
+    if (vma == NULL || addr < vma->vm_start || !(vma->vm_flags & VM_WRITE))
+        return -E_INVAL;
+    addr = ROUNDDOWN(addr, PGSIZE);
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    pte_t *ptep = get_pte(mm->pgdir, addr, 0);
+    int ret = -E_INVAL;
+    if (ptep != NULL && (*ptep & (PTE_V | PTE_U | PTE_COW)) ==
+                               (PTE_V | PTE_U | PTE_COW) && !(*ptep & PTE_W)) {
+        struct Page *page = pte2page(*ptep);
+        uint32_t perm = ((*ptep & 0x3FF) | PTE_W) & ~PTE_COW;
+        if (page_ref(page) == 1) {
+            *ptep = pte_create(page2ppn(page), perm);
+            tlb_invalidate(mm->pgdir, addr);
+            ret = 0;
+        } else {
+            struct Page *copy = alloc_page();
+            ret = -E_NO_MEM;
+            if (copy != NULL) {
+                memcpy(page2kva(copy), page2kva(page), PGSIZE);
+                ret = page_insert(mm->pgdir, copy, addr, perm);
+                if (ret != 0) free_page(copy);
+            }
+        }
+    }
+    local_intr_restore(intr_flag);
+    return ret;
+}
+
 
 
 
@@ -238,6 +292,15 @@ bool copy_to_user(struct mm_struct *mm, void *dst, const void *src, size_t len)
     if (!user_mem_check(mm, (uintptr_t)dst, len, 1))
     {
         return 0;
+    }
+    if (mm != NULL && len != 0) {
+        uintptr_t end = (uintptr_t)dst + len;
+        for (uintptr_t addr = ROUNDDOWN((uintptr_t)dst, PGSIZE); addr < end; addr += PGSIZE) {
+            pte_t *ptep = get_pte(mm->pgdir, addr, 0);
+            if (ptep == NULL || !(*ptep & PTE_V)) return 0;
+            if ((*ptep & PTE_COW) && cow_resolve(mm, addr) != 0) return 0;
+            if (!(*ptep & PTE_W)) return 0;
+        }
     }
     memcpy(dst, src, len);
     return 1;
@@ -330,6 +393,7 @@ check_vma_struct(void)
 }
 bool user_mem_check(struct mm_struct *mm, uintptr_t addr, size_t len, bool write)
 {
+    if (addr + len < addr) return 0;
     if (mm != NULL)
     {
         if (!USER_ACCESS(addr, addr + len))

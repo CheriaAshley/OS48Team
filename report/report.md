@@ -5,7 +5,7 @@
 | 项目 | 内容 |
 |------|------|
 | **实验名称** | Lab5：用户程序 |
-| **小组成员** | 2413195-钟沁涵、______、______ |
+| **小组成员** | 2413195-钟沁涵、2413467-徐熙凯、______ |
 | **完成日期** | |
 
 ### 小组分工
@@ -15,14 +15,14 @@
 | 成员 | 负责的练习/模块 |
 |------|----------------|
 | 2413195-钟沁涵| 功能模块一：用户态系统调用功能；必做分支任务：GDB调试系统调用以及返回 |
-| 成员B | |
+| 2413467-徐熙凯 | 功能模块三：复制用户进程；Challenge 1：COW、对应测试与报告。 |
 | 成员C | |
 
 实验报告如何分工？
 
 成员A负责功能模块一的设计与实现、系统调用及异常处理机制分析、双GDB联合调试、TCG指令翻译机制分析，以及对应的实验报告、实验截图和AI提示词记录。
 
-成员B：
+成员B：2413467-徐熙凯负责 fork 复制链路、COW 状态转换与安全边界、测试和提示词记录。
 
 成员C：
 
@@ -49,7 +49,7 @@
 | 成员 | AI 编程工具 | 底层模型 | 备注 |
 |------|------------|---------|------|
 | 2413195-钟沁涵| ChatGPT | GPT-6| 辅助Spec设计、代码实现、错误分析及双GDB调试 |
-| 成员B | | | |
+| 2413467-徐熙凯 | Codex 桌面应用 | GPT-6.1 | Windows、WSL2 Ubuntu，SiFive GCC 10.2.0、QEMU 4.1.1、OpenSBI v0.4；独立临时副本验证。 |
 | 成员C | | | |
 
 **说明：**
@@ -498,17 +498,55 @@ break riscv_cpu_do_interrupt if cs->exception_index == 8 && ((RISCVCPU *)cs)->en
 
 ### 功能模块三：复制用户进程功能
 
-**负责人：**
+**负责人：** 2413467-徐熙凯（成员 B）
 
 #### 模块功能描述
 
-**需要实现/修改的函数：**
+```c
+int do_fork(uint32_t clone_flags, uintptr_t stack, struct trapframe *tf);
+static int copy_mm(uint32_t clone_flags, struct proc_struct *proc);
+int dup_mmap(struct mm_struct *to, struct mm_struct *from);
+int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool share);
+```
 
-**功能说明：**
+`do_fork()` 分配 PCB 和独立内核栈，设置父进程，经 `copy_mm()`、`copy_thread()` 准备地址空间及现场，再在本地中断保护下分配 PID、加入哈希表、通过 `set_links()` 建立父子和兄弟关系并唤醒。父进程通过返回值获得子进程 PID，子进程 trapframe 的 `a0` 为零。`copy_thread()` 保留用户栈参数，零参数的内核线程使用内核栈顶，适配 A 已实现的从 trapframe 恢复 `sp` 的汇编。
 
-#### 最终提示词
+`copy_mm()` 对 `current->mm == NULL` 的内核线程保持空用户地址空间。`CLONE_VM` 增加原 mm 的共享计数。普通 fork 分配新 mm 和根页表，复制 VMA 与用户页映射，成功后设置 mm 引用计数和页表物理地址。失败时依次清理目标映射、中间页表、根页表、VMA/mm，再由调用者释放内核栈与 PCB。`mm_count` 统计共享同一地址空间的进程，物理页引用计数统计页面映射，两者分别维护。
+
+`dup_mmap()` 按原有顺序复制 VMA 的区间和权限。默认调用 `copy_range(..., true)` 建立 COW；定义 `UCORE_FORK_EAGER` 时采用逐页实际复制。`copy_range(..., false)` 分配新页、复制完整 4 KiB 内容并映射，处理源页已经是 COW 的情况，恢复其逻辑写权限。空洞页跳过，分配或映射失败向上返回错误，由 mm 所有者清理目标。
+
+为接入本模块，迁移了小组 Lab4 的 Best Fit、page_init、页映射、启动恒等映射、调度与 switch_to，以及 alloc_proc/kernel_thread 公共依赖。保留 Lab5 新增的进程关系和 A 的用户态 Trap 框架。Sv39 中间表项采用 ptd_create；现有页表测试中的相关断言同步检查中间表项 U 位为零。
+
+#### 最终提示词与 Spec
+
+```text
+[PROMPT]
+根据指导书及分工实现成员 B 的用户进程复制和 COW，检查 A 的提交，
+完成测试及本人报告后上传 lab5 分支。
+[RELY]
+现有 PCB、VMA/mm、trapframe、页表接口、引用计数、用户态 Trap 框架，
+以及小组 Lab2/4 已验证的资源分配和线程创建代码。
+[GUARANTEE]
+父进程返回 PID，子进程返回零；线程拥有独立内核栈。
+普通 fork 保持写入隔离，CLONE_VM 明确共享 mm。
+创建失败可回收部分资源；COW 真正发生写入时才分配数据页。
+[SPECIFICATION]
+set_links 维护进程树；copy_mm 负责部分目标地址空间清理。
+保留 eager 复制路径，默认 COW，使用软件页表位识别 COW。
+只对有写权限的 VMA 和带 COW 标记的用户映射处理写保护异常。
+检查引用计数、TLB、只读页、重复 fork、内核写用户缓冲区与内存不足。
+验证结果记录具体测试条件，原有 A/C 报告保留。
+```
 
 #### 实现迭代过程
+
+1. 从 `lab5` 提交 `d1708c6` 克隆独立目录。A 已提交 ecall 分发、sys_* 和用户/内核栈切换，报告含双 GDB 记录。源码检查发现普通工程仍缺少 C 的 proc_init、装载、退出与等待等实现，以及 A 的 sys_pgdir 所需的 print_pgdir 实现。A 的完整双 GDB 步骤本轮未重新执行。
+2. 实现复制流程和 COW。首次编译发现 Lab5 trapframe 字段已改名为 `tval`，迁移分配器的 `free_area` 需符合当前头文件 extern 声明；逐一修正字段、链接属性及函数返回类型后，B 相关文件通过编译。完整工程在其他模块缺失处链接失败。
+3. QEMU 测试先验证实际页复制、COW 共享、写保护异常重试、内核 copy_to_user、只读保护与资源释放。随后加入分配失败注入，发现原 exit_range 在下一级页表未建立时没有回收空中间目录，空闲页减少 1。改为遍历目标范围的空叶表并检查完整中间表是否为空后回收。四个失败阶段复测，空闲页均恢复原值，进程树与计数保持原值。
+
+#### 与其他模块的接口
+
+A 的异常处理新增 store-page-fault 分支，使用 `tf->tval` 修复 COW 并重试原 store，`epc` 保持原值。C 的 do_wait 写退出码时应复用 copy_to_user，或保持用户虚拟地址写入以触发 COW，避免通过未经检查的物理页直映射写共享页。C 实现 exit/exec 时应按 mm_count 和 page_ref 分别回收地址空间与映射，保留各自的计数语义。
 
 ---
 
@@ -982,7 +1020,30 @@ helper_sret()则在生成的宿主机代码实际执行时，完成特权级合�
 
 ### Challenge：实现Copy on Write（COW）机制
 
-**负责人：**
+**负责人：** 2413467-徐熙凯
+
+普通 fork 的 eager 路径会立即分配并复制全部已映射用户页。默认 COW 路径先建立独立页表、共享物理页，仅对原来可写的用户页清除 PTE_W 并设置软件位 `PTE_COW=0x100`。真正只读页保持只读且没有 COW 标记。重复 fork 时保留已有 COW 状态，每增加一条映射增加一次页引用。
+
+父页写权限在子映射建立成功后撤销，并刷新父地址对应 TLB。若后续复制失败，目标 mm 被回收，父映射可保留安全的只读 COW 状态，之后独占写入时直接恢复权限。
+
+```mermaid
+stateDiagram-v2
+    PrivateWritable --> SharedCOW: fork，清 W、设 COW、增加引用
+    SharedCOW --> SharedCOW: 再次 fork，增加引用
+    SharedCOW --> PrivateWritable: 写入且引用大于 1，复制新页
+    SharedCOW --> PrivateWritable: 写入且引用等于 1，原页恢复写权限
+    SharedCOW --> Unmapped: 解除映射，引用减一
+    PrivateWritable --> Unmapped: 解除映射，最后引用时释放
+    SharedCOW --> SharedCOW: 分配失败，保持原映射
+```
+
+`cow_resolve()` 要求地址在可写 VMA 中，并对应有效、用户可访问、只读且标有 COW 的表项。引用大于 1 时申请新页、复制内容、通过 page_insert 更新映射，旧页引用减少；引用为 1 时直接清 COW、恢复 W。失败返回负错误码，原映射保持有效。异常处理成功后返回原指令重试。TLB 更新带内存约束，避免编译器把页表写入移到失效操作之后。
+
+`copy_to_user()` 在 memcpy 前检查用户区间及溢出，对每个目标页预先处理 COW，并检查有效、可写映射。用户写入和内核代写都维护页面隔离。当前同步策略覆盖本实验单 hart，复制和修复期间使用本地中断保护；多核还需要页表/页引用同步及跨核 TLB shootdown。
+
+Dirty COW 是 Linux 私有只读映射 COW 处理中的竞争条件，允许越过只读限制，原始背景见 [Dirty COW 项目说明](https://dirtycow.ninja/)。本实验未实现 Linux 的 madvise、文件页缓存与相应页固定接口，因此不能复现完整 CVE-2016-5195。隔离测试演示同类危险操作：绕过用户 PTE，直接通过内核直映射修改共享物理页，父映射也观察到变化。恢复测试数据后，通过 copy_to_user 写入另一共享映射，验证先拆分再写入，父页保持原内容；真正只读映射的写入被拒绝。这是简化的权限绕过模型与回归验证，完整竞态复现仍受接口和多核能力限制。
+
+测试代码为 `code/tools/test_lab5_b.c`，复现入口为 `code/tools/check_lab5_b.py`，结果见[成员 B 验证记录](verification/lab5-b-verification.txt)。用户态 `code/user/cowtest.c` 另行覆盖重复 fork、两页数据隔离、子进程退出值与等待，已通过编译，待 C 完成装载、退出和等待后运行。
 
 ---
 
@@ -1131,6 +1192,33 @@ env->gpr[10]为0，表示本次系统调用返回值已经保存至a0寄存器�
 
 ### 2. 成员B测试与验证
 
+模块测试在 WSL、QEMU 4.1.1、SiFive GCC 10.2.0 上运行，测试副本创建于 `/tmp`。复现命令如下。
+
+```bash
+cd /mnt/e/os_team/lab5/OS48Team/code
+source ~/.bashrc
+python3 tools/check_lab5_b.py
+```
+
+脚本先记录正式工程构建结果，然后在临时副本加入独立测试入口，并对尚缺的 A/C 接口使用遇到即 panic 的测试边界。正式源码及老师评分脚本由该脚本保持原样。测试通过真实 Sv39 页表和 S 模式访问用户映射触发写保护异常，验证异常处理与重试；当前没有完整 U 模式 fork/exec/wait/exit 的运行成绩。
+
+```text
+[B eager copy isolation] PASS
+[B COW repeated sharing] PASS
+[B unsafe direct-map write model reproduced] PASS
+[B COW allocation failure preserves mapping] PASS
+[B COW hardware store fault and retry] PASS
+[B kernel copy_to_user COW] PASS
+[B last reference, read-only protection, invalid address] PASS
+[B partial fork allocation failure cleanup] PASS
+[B fork returns, process tree, dup_mmap, CLONE_VM] PASS
+[B mapping and process resource reclamation] PASS
+[B ALL COMPONENT TESTS] PASS
+```
+
+实际日志见[验证记录](verification/lab5-b-verification.txt)，其中同时记录了失败注入各阶段空闲页数，以及正式工程缺失符号。模块测试返回成功；整组默认构建仍在 proc_init、do_exit、do_execve、do_wait、do_yield、do_kill、print_pgdir 等符号处链接失败，因此当前不能提供整组 make grade 成绩。C 合入后需运行原始评分和 cowtest 用户程序，并观察全部用户进程退出后的资源回收。
+
+
 ### 3. 成员C测试与验证
 
 ### 4. 全组集成测试
@@ -1183,6 +1271,8 @@ env->gpr[10]为0，表示本次系统调用返回值已经保存至a0寄存器�
 
 #### 成员B
 
+**2413467-徐熙凯。** fork 复制 PCB、栈和 trapframe，并建立父子关系；独立页表和 COW 物理页共享共同保持进程地址空间语义。VMA 表示合法区域与逻辑权限，PTE 表示硬件当前权限，二者在 COW 时允许出现“VMA 可写、PTE 暂时只读”。页引用计数决定拆分或恢复写权限，也决定最后解除映射时能否释放。缺页异常处理通过修复映射后重试指令完成按需复制。本实验尚未涉及文件映射、交换、多核 TLB 协调及完整 Linux Dirty COW 竞态模型。
+
 #### 成员C
 
 ### AI 协作开发的经验
@@ -1216,6 +1306,8 @@ env->gpr[10]为0，表示本次系统调用返回值已经保存至a0寄存器�
 通过本次实验，不仅完成了用户态系统调用功能的独立验证，还进一步掌握了利用AI、GDB及源码分析相结合的方式定位操作系统底层问题的方法。
 
 #### 成员B
+
+**2413467-徐熙凯。** 提示词先提供现有接口与分工，再列出普通复制、COW、真正只读页、重复 fork、分配失败和内核写用户地址等验收条件。实现后将代码与原理对应，使用真实页表和故障注入核查。分配失败测试揭示了中间页表泄漏，说明正常路径成功不足以证明资源回收正确；通过修复清理路径并复测四个阶段定位问题。与队友协作时记录依赖和当前缺失函数，模块结果与用户态集成结果按实际运行条件填写。
 
 #### 成员C
 

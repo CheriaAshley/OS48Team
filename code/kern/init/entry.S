@@ -11,6 +11,7 @@ kern_entry:
     sd a0, 0(t0)
     la t0, boot_dtb
     sd a1, 0(t0)
+
     # t0 := 三级页表的虚拟地址
     lui     t0, %hi(boot_page_table_sv39)
     # t1 := 0xffffffff40000000 即虚实映射偏移量
@@ -30,7 +31,7 @@ kern_entry:
     sfence.vma
     # 从此，我们给内核搭建出了一个完美的虚拟内存空间！
     #nop # 可能映射的位置有些bug。。插入一个nop
-    
+
     # 我们在虚拟内存空间中：随意将 sp 设置为虚拟地址！
     lui sp, %hi(bootstacktop)
 
@@ -55,11 +56,16 @@ bootstacktop:
     .global boot_page_table_sv39
 # 分配 4KiB 内存给预设的三级页表
 boot_page_table_sv39:
-    # 0xffffffff_c0000000 map to 0x80000000 (1G)
-    # 前 511 个页表项均设置为 0 ，因此 V=0 ，意味着是空的(unmapped)
-    .zero 8 * 511
-    # 设置最后一个页表项，PPN=0x80000，标志位 VRWXAD 均为 1
-    .quad (0x80000 << 10) | 0xcf # VRWXAD
+    # 临时低地址恒等映射：0x80000000 -> 0x80000000 (1G)
+    .zero 8 * 2
+    .quad (0x80000 << 10) | 0xcf
+
+    # 中间 508 个页表项保持未映射
+    .zero 8 * 508
+
+    # 保留原有高地址映射：0xffffffffc0000000 -> 0x80000000 (1G)
+    .quad (0x80000 << 10) | 0xcf
+
     .global boot_hartid
 boot_hartid:
     .quad 0

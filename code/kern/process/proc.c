@@ -82,9 +82,55 @@ void kernel_thread_entry(void);
 void forkrets(struct trapframe *tf);
 void switch_to(struct context *from, struct context *to);
 
-//lab4 请补充你在lab4中的代码
+//lab4 migrated from team Lab4
+void
+proc_run(struct proc_struct *proc)
+{
+    if (proc != current)
+    {
+        bool intr_flag;
+        local_intr_save(intr_flag);
 
-//lab5 function2 YOUR CODE update alloc_proc
+        struct proc_struct *prev = current;
+        current = proc;
+
+        write_csr(satp,
+                  ((uintptr_t)SATP_MODE_SV39 << 60) |
+                  (proc->pgdir >> RISCV_PGSHIFT));
+        flush_tlb();
+
+        switch_to(&(prev->context), &(proc->context));
+
+        local_intr_restore(intr_flag);
+    }
+}
+void
+cpu_idle(void)
+{
+    while (1)
+    {
+        if (current->need_resched)
+        {
+            schedule();
+        }
+    }
+}
+
+//lab5 function2 2413467 shared initialization dependency
+static struct proc_struct *
+alloc_proc(void)
+{
+    struct proc_struct *proc = kmalloc(sizeof(struct proc_struct));
+    if (proc != NULL) {
+        memset(proc, 0, sizeof(*proc));
+        proc->state = PROC_UNINIT;
+        proc->pid = -1;
+        proc->pgdir = boot_pgdir_pa;
+        list_init(&proc->list_link);
+        list_init(&proc->hash_link);
+    }
+    return proc;
+}
 
 
 // set_proc_name - set the name of proc
@@ -228,7 +274,19 @@ find_proc(int pid)
     return NULL;
 }
 
-//lab5 function2 YOUR CODE update kernel_thread
+//lab5 function2 2413467 shared initialization dependency
+int
+kernel_thread(int (*fn)(void *), void *arg, uint32_t clone_flags)
+{
+    struct trapframe tf;
+    memset(&tf, 0, sizeof(tf));
+    tf.gpr.s0 = (uintptr_t)fn;
+    tf.gpr.s1 = (uintptr_t)arg;
+    tf.status = (read_csr(sstatus) | SSTATUS_SPP | SSTATUS_SPIE)
+                & ~SSTATUS_SIE;
+    tf.epc = (uintptr_t)kernel_thread_entry;
+    return do_fork(clone_flags | CLONE_VM, 0, &tf);
+}
 
 
 // setup_kstack - alloc pages with size KSTACKPAGE as process kernel stack
@@ -274,14 +332,89 @@ put_pgdir(struct mm_struct *mm)
     free_page(kva2page(mm->pgdir));
 }
 
-//lab5 function3 YOUR CODE update copy_mm
+//lab5 function3 2413467
+static int copy_mm(uint32_t clone_flags, struct proc_struct *proc)
+{
+    struct mm_struct *oldmm = current->mm, *mm;
+    int ret = -E_NO_MEM;
+    if (oldmm == NULL) return 0;
+    if (clone_flags & CLONE_VM) {
+        mm = oldmm;
+    } else {
+        if ((mm = mm_create()) == NULL) return ret;
+        if ((ret = setup_pgdir(mm)) != 0) goto bad_mm;
+        lock_mm(oldmm);
+        ret = dup_mmap(mm, oldmm);
+        unlock_mm(oldmm);
+        if (ret != 0) {
+            exit_mmap(mm);
+            put_pgdir(mm);
+            goto bad_mm;
+        }
+    }
+    mm_count_inc(mm);
+    proc->mm = mm;
+    proc->pgdir = PADDR(mm->pgdir);
+    return 0;
+bad_mm:
+    mm_destroy(mm);
+    return ret;
+}
+
 
 
 
 //lab5 function2 YOUR CODE
 
 
-//lab5 function3 YOUR CODE
+//lab5 function3 2413467
+static void
+copy_thread(struct proc_struct *proc, uintptr_t esp, struct trapframe *tf)
+{
+    proc->tf = (struct trapframe *)(proc->kstack + KSTACKSIZE
+                                  - sizeof(struct trapframe));
+    *proc->tf = *tf;
+    proc->tf->gpr.a0 = 0;
+    proc->tf->gpr.sp = esp ? esp : proc->kstack + KSTACKSIZE;
+    proc->context.ra = (uintptr_t)forkret;
+    proc->context.sp = (uintptr_t)proc->tf;
+}
+int
+do_fork(uint32_t clone_flags, uintptr_t stack, struct trapframe *tf)
+{
+    int ret = -E_NO_FREE_PROC;
+    struct proc_struct *proc;
+    if (nr_process >= MAX_PROCESS) {
+        return ret;
+    }
+    ret = -E_NO_MEM;
+    if ((proc = alloc_proc()) == NULL) {
+        return ret;
+    }
+    proc->parent = current;
+    if (setup_kstack(proc) != 0) {
+        goto bad_proc;
+    }
+    if ((ret = copy_mm(clone_flags, proc)) != 0) {
+        goto bad_kstack;
+    }
+    copy_thread(proc, stack, tf);
+
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    proc->pid = get_pid();
+    hash_proc(proc);
+    set_links(proc);
+    wakeup_proc(proc);
+    local_intr_restore(intr_flag);
+    return proc->pid;
+
+bad_kstack:
+    put_kstack(proc);
+bad_proc:
+    kfree(proc);
+    return ret;
+}
 
 
 //lab5 function4 YOUR CODE
