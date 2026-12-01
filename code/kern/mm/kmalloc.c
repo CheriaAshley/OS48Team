@@ -155,6 +155,52 @@ static void *slob_alloc(size_t size, gfp_t gfp, int align)
 	}
 }
 
+// Return completely free pages to the physical memory manager.
+static void slob_reclaim_pages(void)
+{
+    slob_t *prev = &arena;
+    slob_t *cur = arena.next;
+
+    slobfree = &arena;
+
+    while (cur != &arena) {
+        uintptr_t begin = (uintptr_t)cur;
+        uintptr_t end = (uintptr_t)(cur + cur->units);
+
+        uintptr_t first =
+            (begin + PGSIZE - 1) & ~(uintptr_t)(PGSIZE - 1);
+        uintptr_t last =
+            end & ~(uintptr_t)(PGSIZE - 1);
+
+        if (first >= last) {
+            prev = cur;
+            cur = cur->next;
+            continue;
+        }
+
+        slob_t *next = cur->next;
+
+        if (begin < first) {
+            cur->units = (first - begin) / SLOB_UNIT;
+            prev = cur;
+        }
+
+        if (last < end) {
+            slob_t *tail = (slob_t *)last;
+            tail->units = (end - last) / SLOB_UNIT;
+            prev->next = tail;
+            prev = tail;
+        }
+
+        prev->next = next;
+
+        free_pages(kva2page((void *)first),
+                   (last - first) / PGSIZE);
+
+        cur = next;
+    }
+}
+
 static void slob_free(void *block, int size)
 {
 	slob_t *cur, *b = (slob_t *)block;
@@ -189,6 +235,11 @@ static void slob_free(void *block, int size)
 		cur->next = b;
 
 	slobfree = cur;
+
+    // Reclaim pages after freeing allocated blocks.
+	if (size != PAGE_SIZE) {
+		slob_reclaim_pages();
+	}
 
 	spin_unlock_irqrestore(&slob_lock, flags);
 }

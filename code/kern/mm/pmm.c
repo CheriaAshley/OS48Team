@@ -655,3 +655,61 @@ static int get_pgtable_items(size_t left, size_t right, size_t start,
     }
     return 0;
 }
+// lab5 integration: print the current user page table
+void print_pgdir(void)
+{
+    uintptr_t satp_value = read_csr(satp);
+    uintptr_t root_pa =
+        (satp_value & ((1ULL << 44) - 1)) << PGSHIFT;
+
+    pde_t *root = (pde_t *)KADDR(root_pa);
+
+    cprintf("User page table (Sv39):\n");
+
+    for (size_t i = PDX1(USERBASE);
+         i <= PDX1(USERTOP - 1); i++) {
+
+        if (!PTE_TABLE(root[i])) {
+            continue;
+        }
+
+        pde_t *middle = page2kva(pde2page(root[i]));
+
+        for (size_t j = 0; j < NPDEENTRY; j++) {
+            if (!PTE_TABLE(middle[j])) {
+                continue;
+            }
+
+            pte_t *table = page2kva(pde2page(middle[j]));
+            size_t pos = 0, left, right;
+            int perm;
+
+            while ((perm = get_pgtable_items(
+                        0, NPTEENTRY, pos, table,
+                        &left, &right)) != 0) {
+
+                pos = right;
+
+                if (!(perm & PTE_U)) {
+                    continue;
+                }
+
+                uintptr_t start =
+                    ((uintptr_t)i << PDX1SHIFT) |
+                    ((uintptr_t)j << PDX0SHIFT) |
+                    ((uintptr_t)left << PTXSHIFT);
+
+                uintptr_t end =
+                    start + (right - left) * PGSIZE;
+
+                cprintf("  %08lx-%08lx %c%c%c%c\n",
+                        (unsigned long)start,
+                        (unsigned long)end,
+                        (perm & PTE_U) ? 'u' : '-',
+                        (perm & PTE_R) ? 'r' : '-',
+                        (perm & PTE_W) ? 'w' : '-',
+                        (perm & PTE_X) ? 'x' : '-');
+            }
+        }
+    }
+}
