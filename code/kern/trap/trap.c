@@ -95,7 +95,79 @@ void print_regs(struct pushregs *gpr)
 
 extern struct mm_struct *check_mm_struct;
 
-//lab6 function1-2 YOUR CODE update interrupt_handler
+//lab6 function1-2 2413195 update interrupt_handler
+static void
+interrupt_handler(struct trapframe *tf)
+{
+    intptr_t cause =
+        (tf->cause << 1) >> 1;
+
+    switch (cause)//5表示s态时钟中断
+    {
+    case IRQ_U_SOFT:
+        cprintf("User software interrupt\n");
+        break;
+
+    case IRQ_S_SOFT:
+        cprintf("Supervisor software interrupt\n");
+        break;
+
+    case IRQ_H_SOFT:
+        cprintf("Hypervisor software interrupt\n");
+        break;
+
+    case IRQ_M_SOFT:
+        cprintf("Machine software interrupt\n");
+        break;
+
+    case IRQ_U_TIMER:
+        cprintf("User timer interrupt\n");
+        break;
+
+    case IRQ_S_TIMER:
+        // 设置下一次时钟中断,kern/driver/clock.c
+        clock_set_next_event();
+
+        // 更新系统时钟计数
+        ticks++;
+
+        // 更新当前进程的调度状态
+        if (current != NULL)//通知调度器消耗时间片
+        {
+            sched_class_proc_tick(current);
+        }
+
+        break;
+
+    case IRQ_H_TIMER:
+        cprintf("Hypervisor timer interrupt\n");
+        break;
+
+    case IRQ_M_TIMER:
+        cprintf("Machine timer interrupt\n");
+        break;
+
+    case IRQ_U_EXT:
+        cprintf("User external interrupt\n");
+        break;
+
+    case IRQ_S_EXT:
+        cprintf("Supervisor external interrupt\n");
+        break;
+
+    case IRQ_H_EXT:
+        cprintf("Hypervisor external interrupt\n");
+        break;
+
+    case IRQ_M_EXT:
+        cprintf("Machine external interrupt\n");
+        break;
+
+    default:
+        print_trapframe(tf);
+        break;
+    }
+}
 
 void kernel_execve_ret(struct trapframe *tf, uintptr_t kstacktop);
 

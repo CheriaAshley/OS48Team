@@ -82,8 +82,59 @@ void kernel_thread_entry(void);
 void forkrets(struct trapframe *tf);
 void switch_to(struct context *from, struct context *to);
 
-//lab6 function1-1 YOUR CODE update alloc_proc 
+//lab6 function1-1 2413195 update alloc_proc 
+static struct proc_struct *
+alloc_proc(void)
+{
+    struct proc_struct *proc =
+        kmalloc(sizeof(struct proc_struct));
 
+    if (proc != NULL)
+    {
+        // 初始化 PCB 的基本信息
+        proc->state = PROC_UNINIT;
+        proc->pid = -1;
+        proc->runs = 0;
+        proc->kstack = 0;
+        proc->need_resched = 0;
+
+        // 初始化进程关系与内存管理信息
+        proc->parent = NULL;
+        proc->mm = NULL;
+
+        memset(&(proc->context), 0,
+               sizeof(struct context));
+
+        proc->tf = NULL;
+        proc->pgdir = boot_pgdir_pa; //初始使用内核启动页表
+        proc->flags = 0;
+
+        memset(proc->name, 0, sizeof(proc->name));
+
+        //在后续真正把进程加入运行队列之前，我们就可以判断这个节点是否已经初始化、是否处于独立状态(自己的2个指针都指向自己)
+        list_init(&(proc->list_link));
+        list_init(&(proc->hash_link));
+
+        proc->exit_code = 0;
+        proc->wait_state = 0;
+
+        proc->cptr = NULL;
+        proc->yptr = NULL;
+        proc->optr = NULL;
+
+        // Lab6：初始化 RR 调度相关字段
+        proc->rq = NULL;
+        list_init(&(proc->run_link));
+        proc->time_slice = 0;
+
+        // Lab6：初始化 Stride 调度相关字段
+        skew_heap_init(&(proc->lab6_run_pool));
+        proc->lab6_stride = 0;
+        proc->lab6_priority = 1;
+    }
+
+    return proc;
+}
 // set_proc_name - set the name of proc
 char *
 set_proc_name(struct proc_struct *proc, const char *name)
