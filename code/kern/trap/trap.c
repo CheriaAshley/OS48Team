@@ -28,17 +28,20 @@ static void print_ticks()
 #endif
 }
 
-/* idt_init */
+/* idt_init - initialize IDT to each of the entry points in kern/trap/vectors.S */
 void idt_init(void)
 {
     extern void __alltraps(void);
-
+    /* Set sscratch register to 0, indicating to exception vector that we are
+     * presently executing in the kernel */
     write_csr(sscratch, 0);
+    /* Set the exception vector address */
     write_csr(stvec, &__alltraps);
+    /* Allow kernel to access user memory */
     set_csr(sstatus, SSTATUS_SUM);
 }
 
-/* trap_in_kernel */
+/* trap_in_kernel - test if trap happened in kernel */
 bool trap_in_kernel(struct trapframe *tf)
 {
     return (tf->status & SSTATUS_SPP) != 0;
@@ -92,81 +95,37 @@ void print_regs(struct pushregs *gpr)
 
 extern struct mm_struct *check_mm_struct;
 
-//lab3 2413195
-void interrupt_handler(struct trapframe *tf)
-{
-    uintptr_t cause =
-        tf->cause & (~((uintptr_t)1 << 63));
+//lab6 function1-2 YOUR CODE update interrupt_handler
 
-    switch (cause)
-    {
-    case IRQ_S_TIMER:
-        clock_set_next_event();
-        ticks++;
+void kernel_execve_ret(struct trapframe *tf, uintptr_t kstacktop);
 
-        if (ticks % TICK_NUM == 0)
-        {
-            if (current != NULL)
-            {
-                current->need_resched = 1;
-            }
-        }
-        break;
 
-    default:
-        print_trapframe(tf);
-        break;
-    }
-}
+//lab5 请补充你在lab5中的代码
 
-//lab5 function1 2413195 update exception_handler
-void exception_handler(struct trapframe *tf)
-{
-    switch (tf->cause)
-    {
-    //lab5 COW 2413467: retry the same store after repairing its mapping.
-    case CAUSE_STORE_PAGE_FAULT:
-        if (current != NULL && cow_resolve(current->mm, tf->tval) == 0) break;
-        if (current != NULL && !trap_in_kernel(tf)) {
-            do_exit(-E_KILLED);
-        } else {
-            panic("Unresolved store page fault");
-        }
-        break;
-    case CAUSE_USER_ECALL:
-        tf->epc += 4;
-        syscall();
-        break;
-
-    default:
-        print_trapframe(tf);
-
-        if (!trap_in_kernel(tf) && current != NULL)
-        {
-            do_exit(-E_KILLED);
-        }
-        else
-        {
-            panic("Unhandled exception in kernel.");
-        }
-        break;
-    }
-}
 
 static inline void trap_dispatch(struct trapframe *tf)
 {
     if ((intptr_t)tf->cause < 0)
     {
+        // interrupts
         interrupt_handler(tf);
     }
     else
     {
+        // exceptions
         exception_handler(tf);
     }
 }
 
+/* *
+ * trap - handles or dispatches an exception/interrupt. if and when trap() returns,
+ * the code in kern/trap/trapentry.S restores the old CPU state saved in the
+ * trapframe and then uses the iret instruction to return from the exception.
+ * */
 void trap(struct trapframe *tf)
 {
+    // dispatch based on what type of trap occurred
+    //    cputs("some trap");
     if (current == NULL)
     {
         trap_dispatch(tf);
@@ -181,14 +140,12 @@ void trap(struct trapframe *tf)
         trap_dispatch(tf);
 
         current->tf = otf;
-
         if (!in_kernel)
         {
             if (current->flags & PF_EXITING)
             {
                 do_exit(-E_KILLED);
             }
-
             if (current->need_resched)
             {
                 schedule();
