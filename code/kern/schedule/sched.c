@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <assert.h>
 #include <default_sched.h>
+#include <challenge_sched.h>
 
 // the list of timer
 static list_entry_t timer_list;
@@ -53,7 +54,13 @@ void sched_init(void)
     list_init(&timer_list);
 
     //lab6 function3 2413467: select Stride, retain RR for comparison builds.
-#ifdef LAB6_USE_RR
+#if defined(LAB6_USE_FIFO)
+    sched_class = &fifo_sched_class;
+#elif defined(LAB6_USE_SJF)
+    sched_class = &sjf_sched_class;
+#elif defined(LAB6_USE_CFS)
+    sched_class = &cfs_sched_class;
+#elif defined(LAB6_USE_RR)
     sched_class = &default_sched_class;
 #else
     sched_class = &stride_sched_class;
