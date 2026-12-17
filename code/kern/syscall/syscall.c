@@ -7,7 +7,75 @@
 #include <assert.h>
 #include <clock.h>
 
+#include <error.h>
+
 //lab5 请补充你在lab5中的代码
+
+//lab5 function1 2413195
+
+static int
+sys_exit(uint64_t arg[])
+{
+    return do_exit((int)arg[0]);
+}
+
+static int
+sys_fork(uint64_t arg[])
+{
+    struct trapframe *tf = current->tf;
+    return do_fork(0, tf->gpr.sp, tf);
+}
+
+static int
+sys_wait(uint64_t arg[])
+{
+    int pid = (int)arg[0];
+    int *store = (int *)arg[1];
+    return do_wait(pid, store);
+}
+
+static int
+sys_exec(uint64_t arg[])
+{
+    const char *name = (const char *)arg[0];
+    size_t len = (size_t)arg[1];
+    unsigned char *binary = (unsigned char *)arg[2];
+    size_t size = (size_t)arg[3];
+
+    return do_execve(name, len, binary, size);
+}
+
+static int
+sys_yield(uint64_t arg[])
+{
+    return do_yield();
+}
+
+static int
+sys_kill(uint64_t arg[])
+{
+    return do_kill((int)arg[0]);
+}
+
+static int
+sys_getpid(uint64_t arg[])
+{
+    return current->pid;
+}
+
+static int
+sys_putc(uint64_t arg[])
+{
+    cputchar((int)arg[0]);
+    return 0;
+}
+
+static int
+sys_pgdir(uint64_t arg[])
+{
+    print_pgdir();
+    return 0;
+}
 
 
 static int sys_gettime(uint64_t arg[]){
@@ -36,3 +104,28 @@ static int (*syscalls[])(uint64_t arg[]) = {
 
 
 
+
+
+void
+syscall(void)
+{
+    struct trapframe *tf = current->tf;
+    uintptr_t num = tf->gpr.a0;
+
+    if (num < NUM_SYSCALLS && syscalls[num] != NULL)
+    {
+        uint64_t arg[5];
+
+        arg[0] = tf->gpr.a1;
+        arg[1] = tf->gpr.a2;
+        arg[2] = tf->gpr.a3;
+        arg[3] = tf->gpr.a4;
+        arg[4] = tf->gpr.a5;
+
+        tf->gpr.a0 = syscalls[num](arg);
+    }
+    else
+    {
+        tf->gpr.a0 = -E_INVAL;
+    }
+}

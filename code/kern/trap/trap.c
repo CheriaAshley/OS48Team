@@ -174,6 +174,40 @@ void kernel_execve_ret(struct trapframe *tf, uintptr_t kstacktop);
 
 //lab5 请补充你在lab5中的代码
 
+//lab5 function1 2413195 update exception_handler
+void exception_handler(struct trapframe *tf)
+{
+    switch (tf->cause)
+    {
+    //lab5 COW 2413467: retry the same store after repairing its mapping.
+    case CAUSE_STORE_PAGE_FAULT:
+        if (current != NULL && cow_resolve(current->mm, tf->tval) == 0) break;
+        if (current != NULL && !trap_in_kernel(tf)) {
+            do_exit(-E_KILLED);
+        } else {
+            panic("Unresolved store page fault");
+        }
+        break;
+    case CAUSE_USER_ECALL:
+        tf->epc += 4;
+        syscall();
+        break;
+
+    default:
+        print_trapframe(tf);
+
+        if (!trap_in_kernel(tf) && current != NULL)
+        {
+            do_exit(-E_KILLED);
+        }
+        else
+        {
+            panic("Unhandled exception in kernel.");
+        }
+        break;
+    }
+}
+
 
 static inline void trap_dispatch(struct trapframe *tf)
 {
